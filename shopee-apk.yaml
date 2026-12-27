@@ -1,0 +1,83 @@
+name: APK Organic Maps Shopee
+on:
+  workflow_dispatch:
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    env:
+      JAVA_HOME: /usr/lib/jvm/temurin-21-jdk-amd64
+    steps:
+      - name: Ambil kode Organic Maps
+        uses: actions/checkout@v6
+        with:
+          repository: organicmaps/organicmaps
+          ref: f4ef8a91bafbfeb854518842471bc056585c0d76
+          fetch-depth: 200
+      - name: Tambahkan tombol Shopee
+        shell: python
+        run: |
+          p = "android/app/src/main/java/app/organicmaps/widget/placepage/PlacePageController.java"
+          s = open(p, encoding="utf-8").read()
+
+          old = "      BookmarkManager.INSTANCE.addNewBookmark(mMapObject.getLat(), mMapObject.getLon());\n  }\n"
+          new = '''      showShopeeDialog();
+            }
+
+            private void showShopeeDialog()
+            {
+              final double lat = mMapObject.getLat();
+              final double lon = mMapObject.getLon();
+              final android.widget.EditText input = new android.widget.EditText(requireContext());
+              input.setHint("Nama toko");
+              input.setSingleLine(true);
+              input.setText(mMapObject.getTitle());
+              dismissAlertDialog();
+              mAlertDialog = new MaterialAlertDialogBuilder(requireContext(), R.style.MwmTheme_AlertDialog)
+                                 .setTitle("Simpan toko")
+                                 .setView(input)
+                                 .setPositiveButton("ShopeeFood",
+                                     (d, w) -> saveShop(lat, lon, input.getText().toString(), "ShopeeFood"))
+                                 .setNegativeButton("Shopee Merchant",
+                                     (d, w) -> saveShop(lat, lon, input.getText().toString(), "Shopee Merchant"))
+                                 .setNeutralButton("Biasa",
+                                     (d, w) -> BookmarkManager.INSTANCE.addNewBookmark(lat, lon))
+                                 .show();
+            }
+
+            private void saveShop(double lat, double lon, String name, String list)
+            {
+              final var bookmark = BookmarkManager.INSTANCE.addNewBookmark(lat, lon);
+              if (bookmark == null)
+                return;
+              final long id = bookmark.getBookmarkId();
+              long categoryId = -1;
+              for (var category : BookmarkManager.INSTANCE.getCategories())
+                if (category.getName().equals(list))
+                  categoryId = category.getId();
+              if (categoryId == -1)
+                categoryId = BookmarkManager.INSTANCE.createCategory(list);
+              final var info = BookmarkManager.INSTANCE.getBookmarkInfo(id);
+              if (info == null)
+                return;
+              if (info.getCategoryId() != categoryId)
+                info.changeCategory(categoryId);
+              final String title = name.trim().isEmpty() ? info.getName() : name.trim();
+              info.update(title, info.getIcon(), info.getDescription());
+              BookmarkManager.INSTANCE.updateBookmarkPlacePage(id);
+            }
+          '''
+          assert s.count(old) == 1, "Kode asli berubah, patch tidak cocok"
+          open(p, "w", encoding="utf-8").write(s.replace(old, new))
+      - name: Pasang alat build
+        run: sudo apt-get update -y && sudo apt-get install -y ninja-build
+      - uses: ./.github/actions/setup-gradle
+      - name: Ambil submodule
+        run: git submodule update --depth 1 --init --recursive --jobs=8
+      - name: Build APK
+        working-directory: android
+        run: ./gradlew -Parm64 assembleFdroidDebug
+      - uses: actions/upload-artifact@v7
+        with:
+          name: organicmaps-shopee-apk
+          path: android/app/build/outputs/apk/**/OrganicMaps-*.apk
+          if-no-files-found: error
